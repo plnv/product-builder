@@ -5,17 +5,48 @@ let ticket=location.hash.match(/^#inbox=([a-f0-9-]{36})$/)?.[1]
 const admin=!!ticket||location.hash==='#inbox'
 if(ticket)history.replaceState(null,'',location.pathname+location.search+'#inbox')
 function count(type){
- if(!admin&&navigator.doNotTrack!=='1')fetch('https://'+host+'/event',{method:'POST',body:page+'.'+type,keepalive:true,referrerPolicy:'no-referrer',credentials:'omit'}).catch(()=>{})
+ if(!admin&&navigator.doNotTrack!=='1'&&!navigator.globalPrivacyControl)fetch('https://'+host+'/event',{method:'POST',body:page+'.'+type,keepalive:true,referrerPolicy:'origin',credentials:'omit'}).catch(()=>{})
 }
-count('view')
+function source(){
+ const tags=['hh','habr','setka','github','telegram','linkedin','youtube','getmatch','medium','instagram','tiktok','email']
+ const tag=new URLSearchParams(location.search).get('utm_source')?.toLowerCase()
+ if(tags.includes(tag))return tag
+ if(!document.referrer)return 'direct'
+ try{
+  const h=new URL(document.referrer).hostname
+  if(h===location.hostname)return 'internal'
+  const domains={'hh.ru':'hh','habr.com':'habr','setka.ru':'setka','github.com':'github','t.me':'telegram','telegram.org':'telegram','linkedin.com':'linkedin','lnkd.in':'linkedin','youtube.com':'youtube','youtu.be':'youtube','getmatch.ru':'getmatch','medium.com':'medium','instagram.com':'instagram','tiktok.com':'tiktok','google.com':'search','ya.ru':'search','yandex.ru':'search','bing.com':'search'}
+  for(const [domain,id] of Object.entries(domains))if(h===domain||h.endsWith('.'+domain))return id
+ }catch{}
+ return 'other'
+}
+count('view.'+source())
 let elapsed=0
-const timer=setInterval(()=>{if(!document.hidden&&++elapsed===30){clearInterval(timer);count('engaged')}},1000)
+const timer=setInterval(()=>{
+ if(document.hidden)return
+ if(++elapsed===30)count('engaged')
+ if(elapsed===60){clearInterval(timer);count('minute')}
+},1000)
 document.addEventListener('click',e=>{
- const a=e.target.closest('a')
+ const a=e.composedPath().find(n=>n instanceof HTMLAnchorElement)
  if(a?.href.includes('/plnv-canvas/'))count('demo')
- if(a&&/^(mailto:|tel:|https:\/\/t.me\/)/.test(a.href))count('contact')
+ if(a?.hostname==='github.com')count('github')
+ if(a&&/^(mailto:|tel:|https:\/\/t\.me\/)/.test(a.href)){
+  count('contact')
+  count(a.protocol==='tel:'?'phone':a.protocol==='mailto:'?'email':'telegram')
+ }
  if(lake&&e.target.closest('.transport,.modes'))count('demo')
+ if(lake&&e.target.closest('.camera'))count('camera')
+ if(lake&&e.target.closest('.mic'))count('wind')
 })
+if(lake){
+ let held=false
+ document.addEventListener('lakepalm',e=>{
+  const active=e.detail?.state==='held'
+  if(active&&!held)count('grip')
+  held=active
+ },true)
+}
 if(!lake){
  const ru=document.documentElement.lang!=='en'
  const root=document.createElement('aside')
@@ -42,7 +73,7 @@ if(!lake){
  <p role="status"></p><div id="info" role="status"></div>
  <div id="screen" hidden><video id="remote" playsinline autoplay controls></video><video id="local" playsinline autoplay muted></video></div>
  <div id="actions"><button id="dial" disabled>${ru?'Видеозвонок':'Video call'}</button><button id="answer" hidden>Принять</button><button id="mute" hidden>${ru?'Без звука':'Mute'}</button><button id="cam" hidden>${ru?'Без видео':'Hide video'}</button><button id="end" hidden></button></div>
- <div id="feed" aria-live="polite"></div><form><textarea maxlength="700" required rows="2" aria-label="Message"></textarea><button disabled aria-label="Send">↑</button></form>
+ <details id="metrics" hidden open style="margin:12px 0"><summary style="cursor:pointer;font-weight:bold">Посещаемость</summary><div id="numbers" style="white-space:pre-line;font-size:14px;line-height:1.55;max-height:36dvh;overflow:auto"></div></details><div id="feed" aria-live="polite"></div><form><textarea maxlength="700" required rows="2" aria-label="Message"></textarea><button disabled aria-label="Send">↑</button></form>
  <p><a href="https://t.me/plnv1" target="_blank" rel="noopener">Telegram · @plnv1 ↗</a></p></section>`
  const get=s=>ui.querySelector(s),open=get('#open'),box=get('section'),status=get('p'),feed=get('#feed'),input=get('textarea'),send=get('form button')
  let ws,to,pending
@@ -86,7 +117,7 @@ if(!lake){
   if(!online||call)return
   begin('outgoing')
   info.textContent=tr('Вызываю Евгения…','Calling Evgeny…')
-  signal('ring')
+  count('call');signal('ring')
  }
  end.onclick=()=>hangup(tr('Вызов завершён','Call ended'))
  addEventListener('pagehide',()=>hangup())
@@ -176,16 +207,29 @@ if(!lake){
    if(s!==ws)return
    const m=JSON.parse(e.data)
    if(m.call)return receiveVideo(m)
-   if(m.stats){
-    status.textContent='На связи · статистика за 7 дней'
-    const labels={view:'Просмотры',engaged:'Активны 30 с',demo:'Демо',contact:'Контакты',chat:'Чат'}
+   if(admin&&m.stats){
+    if(!to)status.textContent='На связи · последние 7 дней, UTC'
+    const panel=get('#metrics')
+    panel.hidden=false
     const week=new Date(Date.now()-6*86400000).toISOString().slice(0,10)
+    const names={direct:'Без источника',internal:'Между сайтами',unknown:'Неизвестно',other:'Прочие',desktop:'Компьютер',mobile:'Телефон',tablet:'Планшет',search:'Поиск',XX:'Неизвестно'}
+    const regions=typeof Intl.DisplayNames==='function'?new Intl.DisplayNames(['ru'],{type:'region'}):null
+    const rows=[]
     for(const [id,title] of [['portfolio','Портфолио'],['lake','Озеро']]){
      const total=type=>m.stats.filter(r=>r.day>=week&&r.event===id+'.'+type).reduce((n,r)=>n+r.n,0)
-     line(title+' · '+total('view')+' просмотров')
-     line(['engaged','demo',...(id==='portfolio'?['contact','chat']:[])].map(k=>labels[k]+'  '+total(k)).join('  ·  '))
+     rows.push(title+'  ·  '+total('view')+' просмотров','30 с — '+total('engaged')+'   /   60 с — '+total('minute'))
+     const actions=id==='portfolio'?{demo:'Демо',github:'GitHub',contact:'Контакты',phone:'Телефон',email:'Почта',telegram:'Telegram',chat:'Открытия чата',message:'Сообщения',call:'Вызовы'}:{demo:'Управление',camera:'Кнопка камеры',wind:'Кнопка микрофона',grip:'Захваты паруса'}
+     rows.push(Object.entries(actions).map(([k,v])=>v+' '+total(k)).join('  ·  '))
+     for(const [dim,label] of Object.entries({country:'Страны',source:'Переходы',device:'Устройства',browser:'Браузеры'})){
+      const list=(m.groups||[]).filter(r=>r.event.startsWith(id+'.'+dim+'.')).map(r=>{
+       const key=r.event.split('.')[2]
+       return (names[key]||(dim==='country'?regions?.of(key):key)||key)+' '+r.n
+      })
+      rows.push(label+' — '+(list.join(', ')||'ещё нет данных'))
+     }
+     rows.push('Просмотры по дням (UTC)\n'+m.stats.filter(r=>r.event===id+'.view').map(r=>r.day.slice(5)+'  ·  '+r.n).join('\n'),'')
     }
-    line('UTC · обновить статистику можно при повторном входе')
+    get('#numbers').textContent=rows.join('\n')+'Считаем события. Разбивка с 28 декабря, страна по сети, VPN влияет на результат. Обновлено '+new Date().toLocaleTimeString('ru')
     return
    }
    if('online' in m){online=m.online;controls();if(!m.online)return offline();send.disabled=false;status.textContent=ru?'В сети · диалог до закрытия окна':'Online · session only'}
@@ -201,5 +245,8 @@ if(!lake){
   if(!input.value.trim()||pending||send.disabled||ws.readyState!==1)return
   pending=input.value.trim();send.disabled=true;ws.send(JSON.stringify({text:pending,to}))
  }
- if(admin)open.click()
+ if(admin){
+  open.click()
+  setInterval(()=>{if(!document.hidden&&ws?.readyState===1)ws.send(JSON.stringify({refresh:true}))},60000)
+ }
 }
