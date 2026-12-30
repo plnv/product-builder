@@ -65,12 +65,13 @@ if(!lake){
  #clear{font:inherit;background:none;color:#2634ed;padding:4px 0;text-decoration:underline}
  #feed p{padding:9px 12px;border-radius:14px;background:#f2f4fa;margin:8px 0;max-width:85%}
  #feed p.mine{background:#2634ed;color:white;margin-left:auto}
+ @media(max-width:800px){:host([data-inline]) #open{display:none}}
  </style><button id="open">${admin?'Inbox':ru?'Написать Евгению':'Chat with Evgeny'}</button>
  <section hidden><header><strong>${admin?'Inbox':ru?'Евгений Пальянов':'Evgeny Palyanov'}</strong><button aria-label="Close">×</button></header>
  <p role="status"></p>
  <details id="metrics" hidden open style="margin:12px 0"><summary style="cursor:pointer;font-weight:bold">Посещаемость</summary><div id="numbers" style="white-space:pre-line;font-size:14px;line-height:1.55;max-height:36dvh;overflow:auto"></div></details><div id="feed" aria-live="polite"></div><form><textarea maxlength="700" required rows="2" aria-label="Message"></textarea><button disabled aria-label="Send">↑</button></form>
  <div id="history" hidden><span></span> <button id="clear" hidden></button></div>
- <p><a href="https://t.me/plnv1" target="_blank" rel="noopener">Telegram · @plnv1 ↗</a></p></section>`
+ </section>`
  const get=s=>ui.querySelector(s),open=get('#open'),box=get('section'),status=get('p'),feed=get('#feed'),input=get('textarea'),send=get('form button')
  let ws,to,pending
  const tr=(r,e)=>ru?r:e
@@ -122,7 +123,7 @@ if(!lake){
   addEventListener('storage',e=>{if(e.key===storageKey||e.key===null)restore()})
  }
  function line(text){const p=document.createElement('p');p.textContent=text;feed.append(p);feed.scrollTop=feed.scrollHeight;return p}
- function offline(){send.disabled=true;status.textContent=ru?'Сейчас вне чата. Напишите в Telegram.':'Offline. Reach me on Telegram.'}
+ function offline(){send.disabled=true;status.textContent=ru?'Сейчас вне чата. Контакты внизу страницы.':'Offline. See contacts below.'}
  get('header button').onclick=()=>{
   if(admin){ws?.close();ws=null}
   open.hidden=false;box.hidden=true
@@ -142,7 +143,7 @@ if(!lake){
   status.textContent='…';pending=null;to=null
   const s=ws=new WebSocket('wss://'+host+'/chat')
   s.onopen=()=>s.send(JSON.stringify(once?{ticket:once}:admin?{key}:{hello:true}))
-  s.onclose=()=>{if(s===ws){online=relay=false;send.disabled=true;status.textContent=ru?'Нет связи с чатом. Напишите в Telegram.':'Connection lost. Reach me on Telegram.'}}
+  s.onclose=()=>{if(s===ws){online=relay=false;send.disabled=true;status.textContent=ru?'Нет связи с чатом. Контакты внизу страницы.':'Connection lost. See contacts below.'}}
   s.onmessage=e=>{
    if(s!==ws)return
    const m=JSON.parse(e.data)
@@ -184,6 +185,7 @@ if(!lake){
    if(m.text){
     if(!admin){
      remember(m.text,false)
+     if(box.hidden)root.removeAttribute('data-inline')
      if(box.hidden)open.textContent=tr('Новое сообщение · Евгений','New message · Evgeny')
      return
     }
@@ -198,6 +200,14 @@ if(!lake){
     send.disabled=!(admin||online||relay)
    }
   }
+ }
+ if(!admin&&document.getElementById?.('heroChat')){
+  root.setAttribute('data-inline','')
+  for(const id of ['heroChat','startChat'])document.getElementById(id).addEventListener('click',e=>{
+   e.preventDefault()
+   if(box.hidden)open.click()
+   input.focus()
+  })
  }
  get('form').onsubmit=e=>{
   e.preventDefault()
