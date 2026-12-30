@@ -61,141 +61,80 @@ if(!lake){
  #feed{overflow:auto;max-height:36dvh;overflow-wrap:anywhere;white-space:pre-wrap}
  input,textarea{background:#f2f4fa;min-width:0;flex:1;resize:none}p{margin:12px 0}
  section{max-height:calc(100dvh - 84px);overflow:auto}
- #screen{position:relative;background:#141820;border-radius:16px;overflow:hidden}
- #remote{width:100%;display:block;max-height:32dvh;min-height:145px}
- #local{position:absolute;width:26%;bottom:8px;right:8px;border-radius:9px;transform:scaleX(-1)}
- #actions{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
- #actions button{font-size:13px;padding:8px 12px}
- #end,#actions [aria-pressed=true]{background:#b12d3a}
- #info{font-weight:600}
+ #history{font-size:12px;color:#535970;margin-top:10px}
+ #clear{font:inherit;background:none;color:#2634ed;padding:4px 0;text-decoration:underline}
+ #feed p{padding:9px 12px;border-radius:14px;background:#f2f4fa;margin:8px 0;max-width:85%}
+ #feed p.mine{background:#2634ed;color:white;margin-left:auto}
  </style><button id="open">${admin?'Inbox':ru?'Написать Евгению':'Chat with Evgeny'}</button>
  <section hidden><header><strong>${admin?'Inbox':ru?'Евгений Пальянов':'Evgeny Palyanov'}</strong><button aria-label="Close">×</button></header>
- <p role="status"></p><div id="info" role="status"></div>
- <div id="screen" hidden><video id="remote" playsinline autoplay controls></video><video id="local" playsinline autoplay muted></video></div>
- <div id="actions"><button id="dial" disabled>${ru?'Видеозвонок':'Video call'}</button><button id="answer" hidden>Принять</button><button id="mute" hidden>${ru?'Без звука':'Mute'}</button><button id="cam" hidden>${ru?'Без видео':'Hide video'}</button><button id="end" hidden></button></div>
+ <p role="status"></p>
  <details id="metrics" hidden open style="margin:12px 0"><summary style="cursor:pointer;font-weight:bold">Посещаемость</summary><div id="numbers" style="white-space:pre-line;font-size:14px;line-height:1.55;max-height:36dvh;overflow:auto"></div></details><div id="feed" aria-live="polite"></div><form><textarea maxlength="700" required rows="2" aria-label="Message"></textarea><button disabled aria-label="Send">↑</button></form>
+ <div id="history" hidden><span></span> <button id="clear" hidden></button></div>
  <p><a href="https://t.me/plnv1" target="_blank" rel="noopener">Telegram · @plnv1 ↗</a></p></section>`
  const get=s=>ui.querySelector(s),open=get('#open'),box=get('section'),status=get('p'),feed=get('#feed'),input=get('textarea'),send=get('form button')
  let ws,to,pending
  const tr=(r,e)=>ru?r:e
- const dial=get('#dial'),answer=get('#answer'),end=get('#end'),mute=get('#mute'),cam=get('#cam'),local=get('#local'),remote=get('#remote'),info=get('#info')
- let call=null,online=false,relay=false
+ let online=false,relay=false
  input.placeholder=tr('Ваше сообщение…','Your message…')
- function controls(){
-  dial.hidden=admin||!!call
-  dial.disabled=!online
-  answer.hidden=call?.phase!=='incoming'
-  end.hidden=!call
-  end.textContent=answer.hidden?tr('Завершить','End'):tr('Отклонить','Decline')
-  mute.hidden=cam.hidden=get('#screen').hidden=!call?.stream
- }
- function signal(kind,sdp){
-  if(ws?.readyState===1)ws.send(JSON.stringify({call:kind,id:call?.id,sdp}))
- }
- function hangup(reason='',notify=true){
-  const old=call
-  if(!old)return
-  if(notify&&old.id)signal('end')
-  call=null
-  clearTimeout(old.timeout)
-  old.pc?.close()
-  old.stream?.getTracks().forEach(t=>t.stop())
-  local.srcObject=remote.srcObject=null
-  info.textContent=reason
-  controls()
- }
- function begin(phase,id){
-  call={phase,id,timeout:setTimeout(()=>hangup(tr('Нет ответа','No answer')),30000)}
-  controls()
- }
- function toggle(kind,button){
-  const track=call?.stream?.getTracks().find(t=>t.kind===kind)
-  if(track){track.enabled=!track.enabled;button.setAttribute('aria-pressed',String(!track.enabled))}
- }
- mute.onclick=()=>toggle('audio',mute)
- cam.onclick=()=>toggle('video',cam)
- dial.onclick=()=>{
-  if(!online||call)return
-  begin('outgoing')
-  info.textContent=tr('Вызываю Евгения…','Calling Evgeny…')
-  count('call');signal('ring')
- }
- end.onclick=()=>hangup(tr('Вызов завершён','Call ended'))
- addEventListener('pagehide',()=>hangup())
- async function describe(c,type){
-  const pc=c.pc
-  await pc.setLocalDescription(type==='offer'?await pc.createOffer():await pc.createAnswer())
-  if(pc.iceGatheringState!=='complete')await new Promise(resolve=>{
-   const timer=setTimeout(resolve,5000)
-   pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete'){clearTimeout(timer);resolve()}}
-  })
-  if(call===c)signal(type,pc.localDescription.sdp)
- }
- async function startVideo(c){
-  c.phase='connecting'
-  clearTimeout(c.timeout)
-  c.timeout=setTimeout(()=>hangup(tr('Не удалось соединиться','Could not connect')),45000)
-  controls()
-  info.textContent=tr('Подключение камеры и микрофона…','Connecting camera and microphone…')
-  const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480}},audio:true})
-  if(call!==c){stream.getTracks().forEach(t=>t.stop());return}
-  c.stream=stream
-  const pc=c.pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]})
-  for(const track of stream.getTracks()){
-   pc.addTrack(track,stream)
-   track.onended=()=>{if(call===c)hangup(tr('Устройство отключено','Device disconnected'))}
+ const storageKey='plnv.product-builder.chat.v1'
+ const clear=get('#clear'),notice=get('#history span')
+ const title=open.textContent
+ const recent=items=>items.filter(m=>m&&Number.isFinite(m.at)&&m.at>Date.now()-7*86400000&&typeof m.mine==='boolean'&&typeof m.text==='string'&&m.text.length<=4096).slice(-100)
+ let historyItems=[],persistent=true
+ function render(){
+  feed.replaceChildren()
+  for(const item of historyItems){
+   const el=line(item.text)
+   el.className=item.mine?'mine':''
+   el.title=new Date(item.at).toLocaleString(ru?'ru':'en')
   }
-  local.muted=true;local.srcObject=stream
-  mute.setAttribute('aria-pressed','false');cam.setAttribute('aria-pressed','false')
-  controls()
-  info.textContent=tr('Устанавливаю соединение…','Connecting…')
-  pc.ontrack=event=>{if(call===c)remote.srcObject=event.streams[0]}
-  pc.onconnectionstatechange=()=>{
-   if(call!==c)return
-   if(pc.connectionState==='connected'){
-    clearTimeout(c.timeout)
-    info.textContent=tr('Видеозвонок','Video call')
-   }
-   if(pc.connectionState==='failed')hangup(tr('Связь прервалась','Connection failed'))
-  }
-  if(admin)signal('accept')
-  else await describe(c,'offer')
+  clear.hidden=!historyItems.length
+  notice.textContent=persistent
+   ?tr('История за 7 дней в этом браузере.','Last 7 days in this browser.')
+   :tr('История доступна только на этой странице.','History is available only on this page.')
  }
- function failedVideo(c){
-  if(c===call)hangup(tr('Проверьте доступ к камере, микрофону и сети','Check camera, microphone and network access'))
- }
- answer.onclick=()=>{
-  const c=call
-  if(c?.phase==='incoming')startVideo(c).catch(()=>failedVideo(c))
- }
- async function receiveVideo(m){
-  if(m.call==='ring'&&admin&&!call){
-   begin('incoming',m.id)
-   info.textContent='Входящий видеозвонок · '+m.from.slice(0,8)
-   box.scrollTop=0
-   return
-  }
-  if(m.call==='ringing'&&!call){ws.send(JSON.stringify({call:'end',id:m.id}));return}
-  const c=call
-  if(!c)return
-  if(m.call==='busy')return hangup(tr('Занято. Попробуйте позже','Busy. Try later'),false)
-  if(m.call==='ringing'){c.id=m.id;return}
-  if(c.id!==m.id)return
+ function restore(){
+  if(admin)return
   try{
-   if(m.call==='end')return hangup(tr('Вызов завершён','Call ended'),false)
-   if(m.call==='accept'&&!admin)return await startVideo(c)
-   if(m.call==='offer'||m.call==='answer'){
-    await c.pc.setRemoteDescription({type:m.call,sdp:m.sdp})
-    if(call===c&&m.call==='offer')await describe(c,'answer')
-   }
-  }catch{failedVideo(c)}
+   const stored=JSON.parse(localStorage.getItem(storageKey)||'[]')
+   historyItems=recent(Array.isArray(stored)?stored:[])
+   if(!historyItems.length)localStorage.removeItem(storageKey)
+   else if(historyItems.length!==stored.length)localStorage.setItem(storageKey,JSON.stringify(historyItems))
+  }catch{persistent=false}
+  render()
  }
- controls()
-
+ function remember(text,mine){
+  if(persistent)restore()
+  historyItems=recent([...historyItems,{text,mine,at:Date.now()}])
+  try{localStorage.setItem(storageKey,JSON.stringify(historyItems))}catch{persistent=false}
+  render()
+ }
+ if(!admin){
+  get('#history').hidden=false
+  clear.textContent=tr('Очистить историю','Clear history')
+  clear.onclick=()=>{
+   if(!confirm(tr('Удалить историю из этого браузера? Копии в Telegram останутся.','Clear this browser’s history? Copies in Telegram will remain.')))return
+   try{localStorage.removeItem(storageKey)}catch{persistent=false}
+   historyItems=[]
+   render()
+  }
+  restore()
+  addEventListener('storage',e=>{if(e.key===storageKey||e.key===null)restore()})
+ }
  function line(text){const p=document.createElement('p');p.textContent=text;feed.append(p);feed.scrollTop=feed.scrollHeight;return p}
  function offline(){send.disabled=true;status.textContent=ru?'Сейчас вне чата. Напишите в Telegram.':'Offline. Reach me on Telegram.'}
- get('header button').onclick=()=>{hangup();online=false;info.textContent="";controls();ws?.close();ws=null;open.hidden=false;box.hidden=true}
+ get('header button').onclick=()=>{
+  if(admin){ws?.close();ws=null}
+  open.hidden=false;box.hidden=true
+ }
  open.onclick=()=>{
+  if(!admin){
+   open.textContent=title
+   box.hidden=false;open.hidden=true
+   if(persistent)restore()
+   feed.scrollTop=feed.scrollHeight
+   if(ws&&ws.readyState<2)return
+  }
   const once=ticket;ticket=null
   const key=admin&&!once?prompt('Admin key'):null
   if(admin&&!key&&!once)return
@@ -203,11 +142,11 @@ if(!lake){
   status.textContent='…';pending=null;to=null
   const s=ws=new WebSocket('wss://'+host+'/chat')
   s.onopen=()=>s.send(JSON.stringify(once?{ticket:once}:admin?{key}:{hello:true}))
-  s.onclose=()=>{if(s===ws){online=false;hangup("",false);controls();send.disabled=true;status.textContent=ru?'Нет связи с чатом. Напишите в Telegram.':'Connection lost. Reach me on Telegram.'}}
+  s.onclose=()=>{if(s===ws){online=relay=false;send.disabled=true;status.textContent=ru?'Нет связи с чатом. Напишите в Telegram.':'Connection lost. Reach me on Telegram.'}}
   s.onmessage=e=>{
    if(s!==ws)return
    const m=JSON.parse(e.data)
-   if(m.call)return receiveVideo(m)
+   if(m.call)return
    if(admin&&m.stats){
     if(!to)status.textContent='На связи · последние 7 дней, UTC'
     const panel=get('#metrics')
@@ -236,19 +175,24 @@ if(!lake){
    if('online' in m){
     online=!!m.online
     relay=!!m.telegram
-    controls()
     if(!online&&!relay)return offline()
     send.disabled=!!pending
     status.textContent=relay
-     ? tr('Я получу сообщение в Telegram. Оставьте чат открытым для ответа или укажите контакт для связи.','I’ll receive your message in Telegram. Keep this chat open for my reply or leave a way to reach you.')
-     : tr('В сети · диалог до закрытия окна','Online · session only')
+     ? tr('Я получу сообщение в Telegram. Для ответа оставьте вкладку открытой или укажите контакт.','I’ll receive your message in Telegram. Keep this tab open for my reply or leave a way to reach you.')
+     : tr('В сети · оставьте вкладку открытой','Online · keep this tab open')
    }
    if(m.text){
-    const p=line((admin?m.from.slice(0,8):tr('Евгений','Evgeny'))+' · '+m.text)
+    if(!admin){
+     remember(m.text,false)
+     if(box.hidden)open.textContent=tr('Новое сообщение · Евгений','New message · Evgeny')
+     return
+    }
+    const p=line(m.from.slice(0,8)+' · '+m.text)
     if(admin){const btn=document.createElement('button');btn.textContent='Ответить';btn.onclick=()=>{to=m.from;status.textContent='→ '+to.slice(0,8);send.disabled=false;input.focus()};p.append(btn)}
    }
    if((m.sent||m.failed)&&pending){
-    line(m.sent?'✓ '+(to?to.slice(0,8)+' · ':'')+pending:tr('Не доставлено. Попробуйте позже.','Not delivered. Please try again later.'))
+    if(m.sent&&!admin)remember(pending,true)
+    else line(m.sent?'✓ '+(to?to.slice(0,8)+' · ':'')+pending:tr('Не доставлено. Попробуйте позже.','Not delivered. Please try again later.'))
     if(m.sent&&input.value.trim()===pending)input.value=''
     pending=null
     send.disabled=!(admin||online||relay)
