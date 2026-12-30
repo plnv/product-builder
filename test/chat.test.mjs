@@ -7,7 +7,7 @@ function page(lang,localStorage){
  const nodes={},messages=[],el=s=>nodes[s]??={append:p=>messages.push(p.textContent),replaceChildren:()=>messages.length=0}
  let sock
  const noop=()=>{}
- vm.runInNewContext(script,{URL,URLSearchParams,localStorage,confirm:()=>true,location:{pathname:'/product-builder/',hash:''},navigator:{doNotTrack:'1'},document:{documentElement:{lang},addEventListener:noop,body:{append:noop},createElement:()=>({attachShadow:()=>({querySelector:el})})},setInterval:noop,addEventListener:noop,WebSocket:class{constructor(){sock=this;this.readyState=1}send(m){this.sent=JSON.parse(m)}}})
+ vm.runInNewContext(script,{URL,URLSearchParams,localStorage,confirm:()=>true,location:{pathname:'/product-builder/',hash:''},navigator:{doNotTrack:'1'},document:{documentElement:{lang},addEventListener:noop,body:{append:noop},createElement:()=>({removeAttribute:noop,attachShadow:()=>({querySelector:el})})},setInterval:noop,addEventListener:noop,WebSocket:class{constructor(){sock=this;this.readyState=1}send(m){this.sent=JSON.parse(m)}}})
  el('#open').onclick();sock.onopen()
  const recv=x=>sock.onmessage({data:JSON.stringify(x)})
  return {el,messages,recv}
