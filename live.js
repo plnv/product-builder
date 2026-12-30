@@ -68,7 +68,7 @@ if(!lake){
  #actions button{font-size:13px;padding:8px 12px}
  #end,#actions [aria-pressed=true]{background:#b12d3a}
  #info{font-weight:600}
- </style><button id="open">${admin?'Inbox':ru?'Написать Евгению ↗':'Chat with Evgeny ↗'}</button>
+ </style><button id="open">${admin?'Inbox':ru?'Написать Евгению':'Chat with Evgeny'}</button>
  <section hidden><header><strong>${admin?'Inbox':ru?'Евгений Пальянов':'Evgeny Palyanov'}</strong><button aria-label="Close">×</button></header>
  <p role="status"></p><div id="info" role="status"></div>
  <div id="screen" hidden><video id="remote" playsinline autoplay controls></video><video id="local" playsinline autoplay muted></video></div>
@@ -79,7 +79,8 @@ if(!lake){
  let ws,to,pending
  const tr=(r,e)=>ru?r:e
  const dial=get('#dial'),answer=get('#answer'),end=get('#end'),mute=get('#mute'),cam=get('#cam'),local=get('#local'),remote=get('#remote'),info=get('#info')
- let call=null,online=false
+ let call=null,online=false,relay=false
+ input.placeholder=tr('Ваше сообщение…','Your message…')
  function controls(){
   dial.hidden=admin||!!call
   dial.disabled=!online
@@ -232,12 +233,26 @@ if(!lake){
     get('#numbers').textContent=rows.join('\n')+'Считаем события. Разбивка с 28 декабря, страна по сети, VPN влияет на результат. Обновлено '+new Date().toLocaleTimeString('ru')
     return
    }
-   if('online' in m){online=m.online;controls();if(!m.online)return offline();send.disabled=false;status.textContent=ru?'В сети · диалог до закрытия окна':'Online · session only'}
+   if('online' in m){
+    online=!!m.online
+    relay=!!m.telegram
+    controls()
+    if(!online&&!relay)return offline()
+    send.disabled=!!pending
+    status.textContent=relay
+     ? tr('Я получу сообщение в Telegram. Оставьте чат открытым для ответа или укажите контакт для связи.','I’ll receive your message in Telegram. Keep this chat open for my reply or leave a way to reach you.')
+     : tr('В сети · диалог до закрытия окна','Online · session only')
+   }
    if(m.text){
-    const p=line(m.from.slice(0,8)+' · '+m.text)
+    const p=line((admin?m.from.slice(0,8):tr('Евгений','Evgeny'))+' · '+m.text)
     if(admin){const btn=document.createElement('button');btn.textContent='Ответить';btn.onclick=()=>{to=m.from;status.textContent='→ '+to.slice(0,8);send.disabled=false;input.focus()};p.append(btn)}
    }
-   if(m.sent||m.failed){line(m.sent?'✓ '+(to?to.slice(0,8)+' · ':'')+pending:'Не доставлено / Not delivered');if(m.sent)input.value='';pending=null;send.disabled=false}
+   if((m.sent||m.failed)&&pending){
+    line(m.sent?'✓ '+(to?to.slice(0,8)+' · ':'')+pending:tr('Не доставлено. Попробуйте позже.','Not delivered. Please try again later.'))
+    if(m.sent&&input.value.trim()===pending)input.value=''
+    pending=null
+    send.disabled=!(admin||online||relay)
+   }
   }
  }
  get('form').onsubmit=e=>{
